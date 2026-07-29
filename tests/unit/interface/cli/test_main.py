@@ -13,6 +13,7 @@ from job_hunter.domain.enums import ApplicationStatus, JobSource
 from job_hunter.interface.cli import container, main
 from tests.unit.application.fakes import (
     FakeApplicationRepository,
+    FakeCvTextPort,
     FakeJobRepository,
     FakeJobSearchPort,
 )
@@ -30,16 +31,23 @@ def job_search() -> FakeJobSearchPort:
     return FakeJobSearchPort([])
 
 
+@pytest.fixture()
+def cv_text_port() -> FakeCvTextPort:
+    return FakeCvTextPort()
+
+
 @pytest.fixture(autouse=True)
 def _wire_container(
     monkeypatch: pytest.MonkeyPatch,
     job_repository: FakeJobRepository,
     job_search: FakeJobSearchPort,
+    cv_text_port: FakeCvTextPort,
 ) -> None:
     application_repository = FakeApplicationRepository(job_repository)
     monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
     monkeypatch.setattr(container, "get_application_repository", lambda: application_repository)
     monkeypatch.setattr(container, "get_job_search", lambda: job_search)
+    monkeypatch.setattr(container, "get_cv_text_port", lambda: cv_text_port)
 
 
 class TestSearchCommand:
@@ -191,3 +199,12 @@ class TestShowCommand:
         assert "Envoyée le 28 juillet" in result.stdout
         assert "88/100" in result.stdout
         assert "Madame, Monsieur" in result.stdout
+
+
+class TestCvRefreshCommand:
+    def test_refreshes_and_reports_character_count(self, cv_text_port: FakeCvTextPort) -> None:
+        result = runner.invoke(main.app, ["cv", "refresh"])
+
+        assert result.exit_code == 0
+        assert "CV rafraîchi" in result.stdout
+        assert cv_text_port.refresh_calls == 1

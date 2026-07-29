@@ -25,6 +25,9 @@ from job_hunter.interface.cli import container
 app = typer.Typer(help="AI Job Hunter : agent IA de recherche et d'assistance à la candidature.")
 console = Console()
 
+cv_app = typer.Typer(help="Gestion du texte du CV utilisé comme contexte pour l'IA.")
+app.add_typer(cv_app, name="cv")
+
 
 @app.command()
 def add(
@@ -145,6 +148,13 @@ def show(job_id: int) -> None:
         console.print(summary.cover_letter.content)
     console.print("\n[bold]Description de l'offre[/bold]")
     console.print(job.description)
+
+
+@cv_app.command("refresh")
+def cv_refresh() -> None:
+    """Force la ré-extraction du texte du CV (à relancer après une modification du fichier)."""
+    text = container.get_cv_text_port().refresh()
+    console.print(f"[green]CV rafraîchi[/green] ({len(text)} caractères extraits).")
 
 
 if __name__ == "__main__":  # pragma: no cover

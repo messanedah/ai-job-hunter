@@ -12,10 +12,12 @@ from functools import lru_cache
 from sqlalchemy.orm import Session, sessionmaker
 
 from job_hunter.application.ports.application_repository import ApplicationRepository
+from job_hunter.application.ports.cv_text import CvTextPort
 from job_hunter.application.ports.job_repository import JobRepository
 from job_hunter.application.ports.job_search import JobSearchPort
 from job_hunter.infrastructure.adzuna.client import AdzunaClient
 from job_hunter.infrastructure.config.settings import Settings
+from job_hunter.infrastructure.cv.docx_extractor import DocxCvTextExtractor
 from job_hunter.infrastructure.persistence.application_repository import (
     PostgresApplicationRepository,
 )
@@ -44,3 +46,7 @@ def get_application_repository() -> ApplicationRepository:
 def get_job_search() -> JobSearchPort:
     settings = get_settings()
     return AdzunaClient(app_id=settings.adzuna_app_id, app_key=settings.adzuna_app_key)
+
+
+def get_cv_text_port() -> CvTextPort:
+    return DocxCvTextExtractor(get_settings().cv_docx_path)
