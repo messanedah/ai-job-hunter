@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from datetime import date, datetime
 
 import pytest
@@ -435,3 +436,19 @@ class TestCvRefreshCommand:
         assert result.exit_code == 0
         assert "CV rafraîchi" in result.stdout
         assert cv_text_port.refresh_calls == 1
+
+
+class TestDashboardCommand:
+    def test_launches_streamlit_via_subprocess(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[tuple[object, ...]] = []
+        monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+        result = runner.invoke(main.app, ["dashboard"])
+
+        assert result.exit_code == 0
+        assert len(calls) == 1
+        (command_args,), kwargs = calls[0]
+        assert command_args[:3] == [sys.executable, "-m", "streamlit"]
+        assert command_args[3] == "run"
+        assert command_args[4].endswith("app.py")
+        assert kwargs == {"check": True}

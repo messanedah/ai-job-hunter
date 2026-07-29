@@ -9,7 +9,10 @@ substituant les fonctions de `container` plutôt qu'en mockant l'infrastructure 
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -276,6 +279,13 @@ def cv_refresh() -> None:
     """Force la ré-extraction du texte du CV (à relancer après une modification du fichier)."""
     text = container.get_cv_text_port().refresh()
     console.print(f"[green]CV rafraîchi[/green] ({len(text)} caractères extraits).")
+
+
+@app.command()
+def dashboard() -> None:
+    """Lance le dashboard Streamlit (vue des offres suivies + mise à jour de statut)."""
+    app_path = Path(__file__).resolve().parent.parent / "dashboard" / "app.py"
+    subprocess.run([sys.executable, "-m", "streamlit", "run", str(app_path)], check=True)
 
 
 if __name__ == "__main__":  # pragma: no cover
