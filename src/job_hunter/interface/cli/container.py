@@ -1,0 +1,39 @@
+"""Assemble les implémentations concrètes (infrastructure) à partir de la configuration.
+
+Composition root de la CLI : le seul module qui construit des objets d'infrastructure réels.
+Les tests remplacent ces fonctions par monkeypatch (`container.get_job_repository = ...`) pour
+injecter des fakes, sans jamais toucher aux commandes Typer elles-mêmes.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from job_hunter.application.ports.application_repository import ApplicationRepository
+from job_hunter.application.ports.job_repository import JobRepository
+from job_hunter.infrastructure.config.settings import Settings
+from job_hunter.infrastructure.persistence.application_repository import (
+    PostgresApplicationRepository,
+)
+from job_hunter.infrastructure.persistence.database import create_session_factory
+from job_hunter.infrastructure.persistence.job_repository import PostgresJobRepository
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+@lru_cache
+def _session_factory() -> sessionmaker[Session]:
+    return create_session_factory(get_settings().database_url)
+
+
+def get_job_repository() -> JobRepository:
+    return PostgresJobRepository(_session_factory())
+
+
+def get_application_repository() -> ApplicationRepository:
+    return PostgresApplicationRepository(_session_factory())

@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+from typer.testing import CliRunner
+
+from job_hunter.domain.entities.application import Application
+from job_hunter.domain.entities.cover_letter import CoverLetter
+from job_hunter.domain.entities.job import Job
+from job_hunter.domain.entities.score import JobScore
+from job_hunter.domain.enums import ApplicationStatus, JobSource
+from job_hunter.interface.cli import container, main
+from tests.unit.application.fakes import FakeApplicationRepository, FakeJobRepository
+
+runner = CliRunner()
+
+
+@pytest.fixture()
+def job_repository() -> FakeJobRepository:
+    return FakeJobRepository()
+
+
+@pytest.fixture(autouse=True)
+def _wire_container(monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository) -> None:
+    application_repository = FakeApplicationRepository(job_repository)
+    monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
+    monkeypatch.setattr(container, "get_application_repository", lambda: application_repository)
+
+
+class TestAddCommand:
+    def test_saves_job_and_prints_confirmation(self, job_repository: FakeJobRepository) -> None:
+        result = runner.invoke(
+            main.app,
+            ["add", "--title", "Analyste de données", "--description", "Texte complet."],
+        )
+
+        assert result.exit_code == 0
+        assert "Offre ajoutée" in result.stdout
+        assert len(job_repository.jobs) == 1
+
+
+class TestListCommand:
+    def test_shows_empty_table_when_no_jobs(self) -> None:
+        result = runner.invoke(main.app, ["list"])
+
+        assert result.exit_code == 0
+        assert "Offres suivies" in result.stdout
+
+    def test_shows_saved_job(self, job_repository: FakeJobRepository) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["list"])
+
+        assert result.exit_code == 0
+        assert "Analyste de données" in result.stdout
+
+
+class TestShowCommand:
+    def test_shows_job_detail(self, job_repository: FakeJobRepository) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet de l'annonce.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["show", str(saved.id)])
+
+        assert result.exit_code == 0
+        assert "Analyste de données" in result.stdout
+
+    def test_exits_with_error_for_unknown_job(self) -> None:
+        result = runner.invoke(main.app, ["show", "999"])
+
+        assert result.exit_code == 1
+
+    def test_shows_score_notes_and_cover_letter_when_present(
+        self, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet de l'annonce.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        assert saved.id is not None
+        job_repository.applications[saved.id] = Application(
+            id=saved.id,
+            job_id=saved.id,
+            status=ApplicationStatus.APPLIED,
+            notes="Envoyée le 28 juillet",
+            applied_at=None,
+            updated_at=datetime(2026, 7, 28),
+        )
+        job_repository.scores[saved.id] = [
+            JobScore(
+                id=1,
+                job_id=saved.id,
+                fit_score=88,
+                matching_skills=("SQL",),
+                gaps=("Power BI avancé",),
+                missing_ats_keywords=("Tableau",),
+                summary="Bonne adéquation.",
+                model_used="claude-sonnet-5",
+            )
+        ]
+        job_repository.cover_letters[saved.id] = [
+            CoverLetter(
+                id=1, job_id=saved.id, content="Madame, Monsieur...", model_used="claude-sonnet-5"
+            )
+        ]
+
+        result = runner.invoke(main.app, ["show", str(saved.id)])
+
+        assert result.exit_code == 0
+        assert "Envoyée le 28 juillet" in result.stdout
+        assert "88/100" in result.stdout
+        assert "Madame, Monsieur" in result.stdout

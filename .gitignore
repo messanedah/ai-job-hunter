@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Environnements virtuels
+.venv/
+venv/
+env/
+
+# Variables d'environnement
+.env
+
+# Tests / couverture
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Cache local (texte du CV extrait, jamais versionné : dérivé d'un fichier hors dépôt)
+.cache/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
