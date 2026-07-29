@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from datetime import date, datetime
 
+import anthropic
+import httpx
 import pytest
 from typer.testing import CliRunner
 
@@ -26,6 +28,21 @@ from tests.unit.application.fakes import (
 )
 
 runner = CliRunner()
+
+
+def _make_api_error(message: str = "Your credit balance is too low.") -> anthropic.APIError:
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return anthropic.APIError(message, request=request, body=None)
+
+
+class _RaisingScoringPort:
+    def score(self, job: object, cv_text: str) -> object:
+        raise _make_api_error()
+
+
+class _RaisingCoverLetterPort:
+    def generate(self, job: object, cv_text: str) -> object:
+        raise _make_api_error()
 
 
 @pytest.fixture()
@@ -269,6 +286,31 @@ class TestScoreCommand:
 
         assert result.exit_code == 1
 
+    def test_exits_cleanly_on_anthropic_api_error(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _RaisingScoringPort())
+
+        result = runner.invoke(main.app, ["score", str(saved.id)])
+
+        assert result.exit_code == 1
+        assert "Erreur API Claude" in result.stdout
+        assert "credit balance" in result.stdout
+
 
 class TestScoreAllCommand:
     def test_reports_no_jobs_to_score(self) -> None:
@@ -324,6 +366,30 @@ class TestScoreAllCommand:
         assert result.exit_code == 0
         assert "Annulé" in result.stdout
 
+    def test_exits_cleanly_on_anthropic_api_error(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _RaisingScoringPort())
+
+        result = runner.invoke(main.app, ["score-all"], input="y\n")
+
+        assert result.exit_code == 1
+        assert "échec" in result.stdout
+
 
 class TestCoverLetterCommand:
     def test_generates_and_prints_letter(self, job_repository: FakeJobRepository) -> None:
@@ -351,6 +417,30 @@ class TestCoverLetterCommand:
         result = runner.invoke(main.app, ["cover-letter", "999"])
 
         assert result.exit_code == 1
+
+    def test_exits_cleanly_on_anthropic_api_error(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_cover_letter_port", lambda: _RaisingCoverLetterPort())
+
+        result = runner.invoke(main.app, ["cover-letter", str(saved.id)])
+
+        assert result.exit_code == 1
+        assert "Erreur API Claude" in result.stdout
 
 
 class TestStatusCommand:

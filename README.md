@@ -59,6 +59,9 @@ Le fichier `.env` nécessite deux inscriptions gratuites (aucune ne peut être a
 # Appliquer les migrations (crée le schéma : jobs, scores, applications, cover_letters)
 alembic upgrade head
 
+# Créer une base séparée pour les tests (⚠️ obligatoire — voir encadré ci-dessous)
+psql -U postgres -c "CREATE DATABASE job_hunter_test OWNER job_hunter;"
+
 # Lancer les tests (unitaires + intégration ; ces derniers nécessitent Postgres démarré)
 pytest
 
@@ -112,6 +115,14 @@ Voir `docs/architecture.md` pour l'historique des décisions d'architecture (ADR
 connues (notamment : les descriptions Adzuna sont tronquées, pas le texte intégral de l'annonce).
 
 ## Tests
+
+⚠️ **Ne jamais lancer `pytest` avec `DATABASE_URL` pointant vers la base d'usage réel.** Les
+tests d'intégration vident leurs tables après chaque test (`_clean_tables`,
+`tests/integration/persistence/conftest.py`) — pointer par erreur vers la base réelle
+détruirait silencieusement les offres et candidatures suivies (déjà arrivé une fois pendant le
+développement de ce projet). `pytest` cible par défaut une base séparée, `job_hunter_test`
+(à créer une fois, voir Démarrage) ; un garde-fou dans `conftest.py` refuse de démarrer si
+`DATABASE_URL` pointe explicitement vers `job_hunter`.
 
 `pytest` applique un seuil de couverture minimal de 90 % (`pyproject.toml`,
 `[tool.coverage.report]`) sur **chaque invocation**, y compris les invocations filtrées.

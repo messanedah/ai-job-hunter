@@ -14,6 +14,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import anthropic
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -178,6 +179,9 @@ def score(
     except JobNotFoundError as error:
         console.print(f"[red]{error}[/red]")
         raise typer.Exit(code=1) from error
+    except anthropic.APIError as error:
+        console.print(f"[red]Erreur API Claude : {error.message}[/red]")
+        raise typer.Exit(code=1) from error
     console.print(f"[green]Score : {result.fit_score}/100[/green] — {result.summary}")
 
 
@@ -214,7 +218,11 @@ def score_all(
     )
     for job_id in target_ids:
         assert job_id is not None
-        result = use_case.execute(job_id, force=not only_unscored)
+        try:
+            result = use_case.execute(job_id, force=not only_unscored)
+        except anthropic.APIError as error:
+            console.print(f"[red]  (id={job_id}) échec : {error.message}[/red]")
+            raise typer.Exit(code=1) from error
         console.print(f"  (id={job_id}) score={result.fit_score}/100")
 
 
@@ -236,6 +244,9 @@ def cover_letter(
         result = use_case.execute(job_id, force=force)
     except JobNotFoundError as error:
         console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
+    except anthropic.APIError as error:
+        console.print(f"[red]Erreur API Claude : {error.message}[/red]")
         raise typer.Exit(code=1) from error
     console.print("[green]Lettre de motivation générée[/green]\n")
     console.print(result.content)

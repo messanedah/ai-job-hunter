@@ -2,10 +2,11 @@
 
 ## Statut du projet
 
-99 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
-PostgreSQL et le vrai CV via le CLI (`add`/`list`/`show`/`status`, extraction CV, dashboard
-Streamlit). Le scoring et la génération de lettres (API Claude) sont couverts par des tests
-unitaires avec client simulé — non vérifiés avec un vrai appel API payant lors du développement.
+102 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
+PostgreSQL et le vrai CV via le CLI (`add`/`list`/`show`/`status`/`search`, extraction CV,
+dashboard Streamlit). Recherche Adzuna testée avec de vraies offres. Premier appel réel au
+scoring Claude bloqué par un solde de crédit Anthropic insuffisant — a révélé que les erreurs API
+non gérées faisaient planter le CLI avec une trace Python complète (corrigé, voir ADR-008).
 
 ## Limites connues
 
@@ -99,6 +100,37 @@ REST intermédiaire). Une seule action d'écriture : mise à jour du statut de c
 (`UpdateApplicationStatusUseCase`). Le scoring et la génération de lettres — des actions
 payantes avec garde-fous de confirmation dans le CLI — restent volontairement absents du
 dashboard pour garder un point de contrôle unique sur les dépenses API.
+
+## ADR-008 : Erreurs de l'API Claude interceptées proprement dans le CLI
+
+**Contexte** : trouvé en usage réel — un premier appel réel à `score` (solde de crédit Anthropic
+insuffisant) a fait planter le CLI avec une trace Python complète (`BadRequestError` non
+interceptée), au lieu d'un message clair pour un outil personnel.
+
+**Décision** : `score`, `score-all` et `cover-letter` interceptent désormais `anthropic.APIError`
+(classe de base couvrant les erreurs HTTP et réseau du SDK) et affichent `error.message` en rouge
+avant de sortir en code 1, plutôt que de laisser remonter l'exception brute.
+
+## ADR-009 : Base de données de test isolée de la base d'usage réel
+
+**Contexte** : trouvé en usage réel — la valeur par défaut de `DATABASE_URL` dans
+`tests/integration/persistence/conftest.py` pointait vers la même base (`job_hunter`) que celle
+utilisée par le CLI/dashboard pour le suivi réel. Lancer `pytest` depuis un terminal où aucune
+variable d'environnement `DATABASE_URL` n'était positionnée a silencieusement vidé les offres et
+candidatures de démonstration via la fixture `_clean_tables` (autouse, vide `jobs` — et par
+CASCADE `scores`/`applications`/`cover_letters` — après chaque test).
+
+**Décision** : la valeur par défaut pointe maintenant vers une base dédiée `job_hunter_test`
+(à créer une fois, voir README), et un garde-fou explicite dans la fixture `engine` refuse de
+démarrer si `DATABASE_URL` résout vers `job_hunter` (le nom de la base réelle), qu'il s'agisse de
+la valeur par défaut ou d'une variable d'environnement positionnée par erreur. Le workflow CI a
+été aligné sur le même nom de base pour la cohérence, même si le conteneur Postgres y est
+éphémère et ne risque donc rien.
+
+**Conséquences** : contrairement à `montreal-open-data-pipeline` (où le même risque existe en
+théorie mais ne s'est pas matérialisé, la base de test par défaut restant identique à la base de
+développement dans ce projet frère), ici le garde-fou est actif et empêche activement la
+récidive plutôt que de simplement documenter le risque.
 
 ---
 
