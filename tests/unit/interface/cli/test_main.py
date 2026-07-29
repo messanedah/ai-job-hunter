@@ -11,7 +11,11 @@ from job_hunter.domain.entities.job import Job
 from job_hunter.domain.entities.score import JobScore
 from job_hunter.domain.enums import ApplicationStatus, JobSource
 from job_hunter.interface.cli import container, main
-from tests.unit.application.fakes import FakeApplicationRepository, FakeJobRepository
+from tests.unit.application.fakes import (
+    FakeApplicationRepository,
+    FakeJobRepository,
+    FakeJobSearchPort,
+)
 
 runner = CliRunner()
 
@@ -21,11 +25,52 @@ def job_repository() -> FakeJobRepository:
     return FakeJobRepository()
 
 
+@pytest.fixture()
+def job_search() -> FakeJobSearchPort:
+    return FakeJobSearchPort([])
+
+
 @pytest.fixture(autouse=True)
-def _wire_container(monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository) -> None:
+def _wire_container(
+    monkeypatch: pytest.MonkeyPatch,
+    job_repository: FakeJobRepository,
+    job_search: FakeJobSearchPort,
+) -> None:
     application_repository = FakeApplicationRepository(job_repository)
     monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
     monkeypatch.setattr(container, "get_application_repository", lambda: application_repository)
+    monkeypatch.setattr(container, "get_job_search", lambda: job_search)
+
+
+class TestSearchCommand:
+    def test_reports_new_jobs_found(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        found_job = Job(
+            id=None,
+            source=JobSource.ADZUNA,
+            external_id="adzuna-1",
+            title="Analyste de données",
+            company="Acme",
+            location="Quebec, QC",
+            url="https://example.com/job",
+            description="Description Adzuna.",
+            posted_date=None,
+            fetched_at=datetime(2026, 7, 28),
+        )
+        monkeypatch.setattr(container, "get_job_search", lambda: FakeJobSearchPort([found_job]))
+
+        result = runner.invoke(main.app, ["search", "--keyword", "data analyst"])
+
+        assert result.exit_code == 0
+        assert "1 nouvelle(s) offre(s)" in result.stdout
+        assert len(job_repository.jobs) == 1
+
+    def test_reports_no_new_jobs_when_search_is_empty(self) -> None:
+        result = runner.invoke(main.app, ["search", "--keyword", "data analyst"])
+
+        assert result.exit_code == 0
+        assert "0 nouvelle(s) offre(s)" in result.stdout
 
 
 class TestAddCommand:

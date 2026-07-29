@@ -16,6 +16,7 @@ from rich.table import Table
 
 from job_hunter.application.use_cases.add_manual_job import AddManualJobUseCase
 from job_hunter.application.use_cases.list_jobs import ListJobsUseCase
+from job_hunter.application.use_cases.search_jobs import SearchJobsUseCase
 from job_hunter.application.use_cases.show_job import ShowJobUseCase
 from job_hunter.domain.enums import ApplicationStatus, JobSource
 from job_hunter.domain.exceptions import JobNotFoundError
@@ -42,6 +43,42 @@ def add(
         title=title, description=description, company=company, location=location, url=url
     )
     console.print(f"[green]Offre ajoutée[/green] (id={job.id}) : {job.title}")
+
+
+@app.command()
+def search(
+    keyword: str = typer.Option(
+        ..., "--keyword", help="Mot-clé de recherche (ex : 'data analyst')"
+    ),
+    location: str | None = typer.Option(None, "--location", help="Lieu (ex : 'Quebec')"),
+    country: str | None = typer.Option(None, "--country", help="Code pays Adzuna (ex : 'ca')"),
+    max_results: int | None = typer.Option(
+        None, "--max-results", help="Nombre maximum d'offres à récupérer"
+    ),
+) -> None:
+    """Recherche des offres via Adzuna et sauvegarde celles pas encore connues."""
+    settings = container.get_settings()
+    resolved_country = country or settings.adzuna_country
+    resolved_max_results = max_results or settings.max_results_per_search
+
+    use_case = SearchJobsUseCase(
+        container.get_job_search(),
+        container.get_job_repository(),
+        container.get_application_repository(),
+    )
+    result = use_case.execute(
+        keyword=keyword,
+        location=location,
+        country=resolved_country,
+        max_results=resolved_max_results,
+    )
+
+    console.print(
+        f"[green]{len(result.new_jobs)} nouvelle(s) offre(s)[/green], "
+        f"{result.skipped_count} déjà connue(s) (ignorée(s))."
+    )
+    for job in result.new_jobs:
+        console.print(f"  (id={job.id}) {job.title} — {job.company or 'Entreprise inconnue'}")
 
 
 @app.command(name="list")
