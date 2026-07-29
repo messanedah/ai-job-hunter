@@ -9,6 +9,7 @@ substituant les fonctions de `container` plutôt qu'en mockant l'infrastructure 
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 import typer
 from rich.console import Console
@@ -20,6 +21,9 @@ from job_hunter.application.use_cases.list_jobs import ListJobsUseCase
 from job_hunter.application.use_cases.score_job import ScoreJobUseCase
 from job_hunter.application.use_cases.search_jobs import SearchJobsUseCase
 from job_hunter.application.use_cases.show_job import ShowJobUseCase
+from job_hunter.application.use_cases.update_application_status import (
+    UpdateApplicationStatusUseCase,
+)
 from job_hunter.domain.enums import ApplicationStatus, JobSource
 from job_hunter.domain.exceptions import JobNotFoundError
 from job_hunter.interface.cli import container
@@ -232,6 +236,39 @@ def cover_letter(
         raise typer.Exit(code=1) from error
     console.print("[green]Lettre de motivation générée[/green]\n")
     console.print(result.content)
+
+
+@app.command()
+def status(
+    job_id: int,
+    set_status: ApplicationStatus = typer.Option(
+        ..., "--set", help="Nouveau statut de candidature"
+    ),
+    note: str | None = typer.Option(
+        None, "--note", help="Note à ajouter (s'ajoute aux notes existantes)"
+    ),
+    applied_at: datetime = typer.Option(
+        None,
+        "--applied-at",
+        formats=["%Y-%m-%d"],
+        help="Date d'envoi de la candidature (AAAA-MM-JJ)",
+    ),
+) -> None:
+    """Met à jour le statut de candidature d'une offre."""
+    use_case = UpdateApplicationStatusUseCase(
+        container.get_job_repository(), container.get_application_repository()
+    )
+    try:
+        application = use_case.execute(
+            job_id,
+            set_status,
+            notes=note,
+            applied_at=applied_at.date() if applied_at else None,
+        )
+    except JobNotFoundError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
+    console.print(f"[green]Statut mis à jour[/green] : {application.status.value}")
 
 
 @cv_app.command("refresh")

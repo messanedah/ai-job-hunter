@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 from typer.testing import CliRunner
@@ -43,6 +43,11 @@ def cv_text_port() -> FakeCvTextPort:
 
 
 @pytest.fixture()
+def application_repository(job_repository: FakeJobRepository) -> FakeApplicationRepository:
+    return FakeApplicationRepository(job_repository)
+
+
+@pytest.fixture()
 def scoring_port() -> FakeScoringPort:
     return FakeScoringPort(
         ScoringResult(
@@ -71,8 +76,8 @@ def _wire_container(
     cv_text_port: FakeCvTextPort,
     scoring_port: FakeScoringPort,
     cover_letter_port: FakeCoverLetterGenerationPort,
+    application_repository: FakeApplicationRepository,
 ) -> None:
-    application_repository = FakeApplicationRepository(job_repository)
     score_repository = FakeScoreRepository(job_repository)
     cover_letter_repository = FakeCoverLetterRepository(job_repository)
     monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
@@ -343,6 +348,82 @@ class TestCoverLetterCommand:
 
     def test_exits_with_error_for_unknown_job(self) -> None:
         result = runner.invoke(main.app, ["cover-letter", "999"])
+
+        assert result.exit_code == 1
+
+
+class TestStatusCommand:
+    def test_updates_status(
+        self,
+        job_repository: FakeJobRepository,
+        application_repository: FakeApplicationRepository,
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        assert saved.id is not None
+        application_repository.create_default(saved.id)
+
+        result = runner.invoke(main.app, ["status", str(saved.id), "--set", "applied"])
+
+        assert result.exit_code == 0
+        assert "applied" in result.stdout
+        assert job_repository.applications[saved.id].status == ApplicationStatus.APPLIED
+
+    def test_appends_note_and_applied_at(
+        self,
+        job_repository: FakeJobRepository,
+        application_repository: FakeApplicationRepository,
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        assert saved.id is not None
+        application_repository.create_default(saved.id)
+
+        result = runner.invoke(
+            main.app,
+            [
+                "status",
+                str(saved.id),
+                "--set",
+                "applied",
+                "--note",
+                "Envoyée par courriel",
+                "--applied-at",
+                "2026-07-28",
+            ],
+        )
+
+        assert result.exit_code == 0
+        application = job_repository.applications[saved.id]
+        assert application.notes == "Envoyée par courriel"
+        assert application.applied_at == date(2026, 7, 28)
+
+    def test_exits_with_error_for_unknown_job(self) -> None:
+        result = runner.invoke(main.app, ["status", "999", "--set", "applied"])
 
         assert result.exit_code == 1
 
