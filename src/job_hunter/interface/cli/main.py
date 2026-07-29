@@ -15,7 +15,9 @@ from rich.console import Console
 from rich.table import Table
 
 from job_hunter.application.use_cases.add_manual_job import AddManualJobUseCase
+from job_hunter.application.use_cases.generate_cover_letter import GenerateCoverLetterUseCase
 from job_hunter.application.use_cases.list_jobs import ListJobsUseCase
+from job_hunter.application.use_cases.score_job import ScoreJobUseCase
 from job_hunter.application.use_cases.search_jobs import SearchJobsUseCase
 from job_hunter.application.use_cases.show_job import ShowJobUseCase
 from job_hunter.domain.enums import ApplicationStatus, JobSource
@@ -148,6 +150,88 @@ def show(job_id: int) -> None:
         console.print(summary.cover_letter.content)
     console.print("\n[bold]Description de l'offre[/bold]")
     console.print(job.description)
+
+
+@app.command()
+def score(
+    job_id: int,
+    force: bool = typer.Option(
+        False, "--force", help="Force une nouvelle analyse même si un score existe déjà"
+    ),
+) -> None:
+    """Analyse la pertinence d'une offre par rapport au CV (score, compétences, écarts)."""
+    use_case = ScoreJobUseCase(
+        container.get_job_repository(),
+        container.get_score_repository(),
+        container.get_scoring_port(),
+        container.get_cv_text_port(),
+    )
+    try:
+        result = use_case.execute(job_id, force=force)
+    except JobNotFoundError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
+    console.print(f"[green]Score : {result.fit_score}/100[/green] — {result.summary}")
+
+
+@app.command(name="score-all")
+def score_all(
+    only_unscored: bool = typer.Option(
+        True,
+        "--only-unscored/--all",
+        help="Ne scorer que les offres pas encore analysées (--all pour tout ré-analyser)",
+    ),
+) -> None:
+    """Analyse en lot les offres suivies (estimation de coût + confirmation avant l'envoi)."""
+    job_repository = container.get_job_repository()
+    summaries = ListJobsUseCase(job_repository).execute()
+    target_ids = [s.job.id for s in summaries if not only_unscored or s.latest_score is None]
+    if not target_ids:
+        console.print("Aucune offre à analyser.")
+        return
+
+    model = container.get_settings().claude_model
+    console.print(
+        f"[yellow]{len(target_ids)} offre(s) seront analysées via l'API Claude "
+        f"(modèle : {model}). Chaque analyse est un appel facturé.[/yellow]"
+    )
+    if not typer.confirm("Continuer ?"):
+        console.print("Annulé.")
+        return
+
+    use_case = ScoreJobUseCase(
+        job_repository,
+        container.get_score_repository(),
+        container.get_scoring_port(),
+        container.get_cv_text_port(),
+    )
+    for job_id in target_ids:
+        assert job_id is not None
+        result = use_case.execute(job_id, force=not only_unscored)
+        console.print(f"  (id={job_id}) score={result.fit_score}/100")
+
+
+@app.command(name="cover-letter")
+def cover_letter(
+    job_id: int,
+    force: bool = typer.Option(
+        False, "--force", help="Force une nouvelle génération même si une lettre existe déjà"
+    ),
+) -> None:
+    """Génère une lettre de motivation personnalisée pour une offre."""
+    use_case = GenerateCoverLetterUseCase(
+        container.get_job_repository(),
+        container.get_cover_letter_repository(),
+        container.get_cover_letter_port(),
+        container.get_cv_text_port(),
+    )
+    try:
+        result = use_case.execute(job_id, force=force)
+    except JobNotFoundError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
+    console.print("[green]Lettre de motivation générée[/green]\n")
+    console.print(result.content)
 
 
 @cv_app.command("refresh")

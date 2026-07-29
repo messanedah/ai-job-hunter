@@ -5,6 +5,8 @@ from datetime import datetime
 import pytest
 from typer.testing import CliRunner
 
+from job_hunter.application.ports.cover_letter_generation import CoverLetterResult
+from job_hunter.application.ports.scoring import ScoringResult
 from job_hunter.domain.entities.application import Application
 from job_hunter.domain.entities.cover_letter import CoverLetter
 from job_hunter.domain.entities.job import Job
@@ -13,9 +15,13 @@ from job_hunter.domain.enums import ApplicationStatus, JobSource
 from job_hunter.interface.cli import container, main
 from tests.unit.application.fakes import (
     FakeApplicationRepository,
+    FakeCoverLetterGenerationPort,
+    FakeCoverLetterRepository,
     FakeCvTextPort,
     FakeJobRepository,
     FakeJobSearchPort,
+    FakeScoreRepository,
+    FakeScoringPort,
 )
 
 runner = CliRunner()
@@ -36,18 +42,47 @@ def cv_text_port() -> FakeCvTextPort:
     return FakeCvTextPort()
 
 
+@pytest.fixture()
+def scoring_port() -> FakeScoringPort:
+    return FakeScoringPort(
+        ScoringResult(
+            fit_score=75,
+            matching_skills=("SQL",),
+            gaps=(),
+            missing_ats_keywords=(),
+            summary="Bonne adéquation.",
+            model_used="claude-sonnet-5",
+        )
+    )
+
+
+@pytest.fixture()
+def cover_letter_port() -> FakeCoverLetterGenerationPort:
+    return FakeCoverLetterGenerationPort(
+        CoverLetterResult(content="Madame, Monsieur...", model_used="claude-sonnet-5")
+    )
+
+
 @pytest.fixture(autouse=True)
 def _wire_container(
     monkeypatch: pytest.MonkeyPatch,
     job_repository: FakeJobRepository,
     job_search: FakeJobSearchPort,
     cv_text_port: FakeCvTextPort,
+    scoring_port: FakeScoringPort,
+    cover_letter_port: FakeCoverLetterGenerationPort,
 ) -> None:
     application_repository = FakeApplicationRepository(job_repository)
+    score_repository = FakeScoreRepository(job_repository)
+    cover_letter_repository = FakeCoverLetterRepository(job_repository)
     monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
     monkeypatch.setattr(container, "get_application_repository", lambda: application_repository)
     monkeypatch.setattr(container, "get_job_search", lambda: job_search)
     monkeypatch.setattr(container, "get_cv_text_port", lambda: cv_text_port)
+    monkeypatch.setattr(container, "get_score_repository", lambda: score_repository)
+    monkeypatch.setattr(container, "get_cover_letter_repository", lambda: cover_letter_repository)
+    monkeypatch.setattr(container, "get_scoring_port", lambda: scoring_port)
+    monkeypatch.setattr(container, "get_cover_letter_port", lambda: cover_letter_port)
 
 
 class TestSearchCommand:
@@ -199,6 +234,117 @@ class TestShowCommand:
         assert "Envoyée le 28 juillet" in result.stdout
         assert "88/100" in result.stdout
         assert "Madame, Monsieur" in result.stdout
+
+
+class TestScoreCommand:
+    def test_scores_job_and_prints_result(self, job_repository: FakeJobRepository) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["score", str(saved.id)])
+
+        assert result.exit_code == 0
+        assert "75/100" in result.stdout
+
+    def test_exits_with_error_for_unknown_job(self) -> None:
+        result = runner.invoke(main.app, ["score", "999"])
+
+        assert result.exit_code == 1
+
+
+class TestScoreAllCommand:
+    def test_reports_no_jobs_to_score(self) -> None:
+        result = runner.invoke(main.app, ["score-all"])
+
+        assert result.exit_code == 0
+        assert "Aucune offre à analyser" in result.stdout
+
+    def test_scores_unscored_jobs_after_confirmation(
+        self, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["score-all"], input="y\n")
+
+        assert result.exit_code == 0
+        assert "1 offre(s) seront analysées" in result.stdout
+        assert "score=75/100" in result.stdout
+
+    def test_cancels_when_user_declines_confirmation(
+        self, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["score-all"], input="n\n")
+
+        assert result.exit_code == 0
+        assert "Annulé" in result.stdout
+
+
+class TestCoverLetterCommand:
+    def test_generates_and_prints_letter(self, job_repository: FakeJobRepository) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+
+        result = runner.invoke(main.app, ["cover-letter", str(saved.id)])
+
+        assert result.exit_code == 0
+        assert "Madame, Monsieur" in result.stdout
+
+    def test_exits_with_error_for_unknown_job(self) -> None:
+        result = runner.invoke(main.app, ["cover-letter", "999"])
+
+        assert result.exit_code == 1
 
 
 class TestCvRefreshCommand:
