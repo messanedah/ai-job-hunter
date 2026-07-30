@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 import anthropic
+import httpx
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -182,6 +183,12 @@ def score(
     except anthropic.APIError as error:
         console.print(f"[red]Erreur API Claude : {error.message}[/red]")
         raise typer.Exit(code=1) from error
+    except httpx.HTTPError as error:
+        console.print(f"[red]Erreur de connexion au modèle local (Ollama) : {error}[/red]")
+        raise typer.Exit(code=1) from error
+    except RuntimeError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
     console.print(f"[green]Score : {result.fit_score}/100[/green] — {result.summary}")
 
 
@@ -201,11 +208,17 @@ def score_all(
         console.print("Aucune offre à analyser.")
         return
 
-    model = container.get_settings().claude_model
-    console.print(
-        f"[yellow]{len(target_ids)} offre(s) seront analysées via l'API Claude "
-        f"(modèle : {model}). Chaque analyse est un appel facturé.[/yellow]"
-    )
+    settings = container.get_settings()
+    if settings.llm_provider == "ollama":
+        console.print(
+            f"[yellow]{len(target_ids)} offre(s) seront analysées via le modèle local "
+            f"(Ollama, modèle : {settings.ollama_model}) — gratuit.[/yellow]"
+        )
+    else:
+        console.print(
+            f"[yellow]{len(target_ids)} offre(s) seront analysées via l'API Claude "
+            f"(modèle : {settings.claude_model}). Chaque analyse est un appel facturé.[/yellow]"
+        )
     if not typer.confirm("Continuer ?"):
         console.print("Annulé.")
         return
@@ -222,6 +235,14 @@ def score_all(
             result = use_case.execute(job_id, force=not only_unscored)
         except anthropic.APIError as error:
             console.print(f"[red]  (id={job_id}) échec : {error.message}[/red]")
+            raise typer.Exit(code=1) from error
+        except httpx.HTTPError as error:
+            console.print(
+                f"[red]  (id={job_id}) échec de connexion au modèle local : {error}[/red]"
+            )
+            raise typer.Exit(code=1) from error
+        except RuntimeError as error:
+            console.print(f"[red]  (id={job_id}) échec : {error}[/red]")
             raise typer.Exit(code=1) from error
         console.print(f"  (id={job_id}) score={result.fit_score}/100")
 
@@ -247,6 +268,9 @@ def cover_letter(
         raise typer.Exit(code=1) from error
     except anthropic.APIError as error:
         console.print(f"[red]Erreur API Claude : {error.message}[/red]")
+        raise typer.Exit(code=1) from error
+    except httpx.HTTPError as error:
+        console.print(f"[red]Erreur de connexion au modèle local (Ollama) : {error}[/red]")
         raise typer.Exit(code=1) from error
     console.print("[green]Lettre de motivation générée[/green]\n")
     console.print(result.content)

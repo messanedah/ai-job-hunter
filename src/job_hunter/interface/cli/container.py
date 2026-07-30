@@ -24,6 +24,8 @@ from job_hunter.infrastructure.claude.cover_letter_client import ClaudeCoverLett
 from job_hunter.infrastructure.claude.scoring_client import ClaudeScoringClient
 from job_hunter.infrastructure.config.settings import Settings
 from job_hunter.infrastructure.cv.docx_extractor import DocxCvTextExtractor
+from job_hunter.infrastructure.ollama.cover_letter_client import OllamaCoverLetterClient
+from job_hunter.infrastructure.ollama.scoring_client import OllamaScoringClient
 from job_hunter.infrastructure.persistence.application_repository import (
     PostgresApplicationRepository,
 )
@@ -72,9 +74,15 @@ def get_cv_text_port() -> CvTextPort:
 
 def get_scoring_port() -> ScoringPort:
     settings = get_settings()
+    if settings.llm_provider == "ollama":
+        return OllamaScoringClient(base_url=settings.ollama_base_url, model=settings.ollama_model)
     return ClaudeScoringClient(api_key=settings.anthropic_api_key, model=settings.claude_model)
 
 
 def get_cover_letter_port() -> CoverLetterGenerationPort:
     settings = get_settings()
+    if settings.llm_provider == "ollama":
+        return OllamaCoverLetterClient(
+            base_url=settings.ollama_base_url, model=settings.ollama_model
+        )
     return ClaudeCoverLetterClient(api_key=settings.anthropic_api_key, model=settings.claude_model)

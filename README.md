@@ -31,7 +31,9 @@ Voir [`docs/architecture.md`](docs/architecture.md) pour le détail des décisio
 ## Stack technique
 
 - Python 3.13, SQLAlchemy 2, PostgreSQL, Alembic
-- API Claude (Anthropic) — `claude-sonnet-5`, sortie structurée (`messages.parse`)
+- Fournisseur IA configurable (scoring + lettres) : API Claude (Anthropic) — `claude-sonnet-5`,
+  sortie structurée (`messages.parse`) — ou [Ollama](https://ollama.com) (modèle local gratuit,
+  ex. `llama3.2:3b`) — voir `docs/architecture.md` ADR-010
 - API Adzuna (agrégation d'offres, Canada)
 - Typer (CLI), Streamlit (dashboard), python-docx (extraction CV)
 - Pytest (+ couverture), Ruff, Black, Mypy (strict)
@@ -50,10 +52,15 @@ docker compose up -d
 cp .env.example .env
 ```
 
-Le fichier `.env` nécessite deux inscriptions gratuites (aucune ne peut être automatisée) :
+Le fichier `.env` nécessite une inscription gratuite (Adzuna) et un choix de fournisseur IA :
 
-- **Adzuna** : app_id/app_key sur [developer.adzuna.com](https://developer.adzuna.com/)
-- **Anthropic** : clé API sur [console.anthropic.com](https://console.anthropic.com/)
+- **Adzuna** (obligatoire) : app_id/app_key sur [developer.adzuna.com](https://developer.adzuna.com/)
+- **Fournisseur IA** (`LLM_PROVIDER`) — deux options pour le scoring et les lettres de motivation :
+  - `claude` (par défaut, payant, meilleure qualité) : clé API sur
+    [console.anthropic.com](https://console.anthropic.com/)
+  - `ollama` (gratuit, 100 % local) : installer [Ollama](https://ollama.com), lancer
+    `ollama serve`, puis `ollama pull llama3.2:3b`. Qualité d'analyse plus limitée qu'avec Claude
+    (voir `docs/architecture.md` ADR-010) mais aucun coût ni clé API requise.
 
 ```bash
 # Appliquer les migrations (crée le schéma : jobs, scores, applications, cover_letters)
@@ -107,9 +114,10 @@ job-hunter dashboard
 
 ## Statut du projet
 
-99 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
-PostgreSQL et le vrai CV : ajout/liste/détail d'offre, extraction du CV (5582 caractères extraits
-du CV réel), suivi de statut, et démarrage du dashboard Streamlit (health check confirmé).
+114 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
+PostgreSQL et le vrai CV : recherche Adzuna réelle, extraction du CV (5582 caractères extraits du
+CV réel), suivi de statut, dashboard Streamlit (health check confirmé), et scoring réel via un
+modèle local Ollama (gratuit, `llama3.2:3b`).
 
 Voir `docs/architecture.md` pour l'historique des décisions d'architecture (ADR) et les limites
 connues (notamment : les descriptions Adzuna sont tronquées, pas le texte intégral de l'annonce).

@@ -2,11 +2,12 @@
 
 ## Statut du projet
 
-102 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
+114 tests (unitaires + intégration), couverture 99 %. Vérifié de bout en bout avec une vraie base
 PostgreSQL et le vrai CV via le CLI (`add`/`list`/`show`/`status`/`search`, extraction CV,
-dashboard Streamlit). Recherche Adzuna testée avec de vraies offres. Premier appel réel au
-scoring Claude bloqué par un solde de crédit Anthropic insuffisant — a révélé que les erreurs API
-non gérées faisaient planter le CLI avec une trace Python complète (corrigé, voir ADR-008).
+dashboard Streamlit). Recherche Adzuna testée avec de vraies offres. Scoring vérifié avec un vrai
+appel à un modèle local (Ollama, `llama3.2:3b`, voir ADR-010) — l'appel réel à l'API Claude reste
+bloqué par un solde de crédit Anthropic insuffisant, ce qui a révélé que les erreurs API non
+gérées faisaient planter le CLI avec une trace Python complète (corrigé, voir ADR-008).
 
 ## Limites connues
 
@@ -23,6 +24,10 @@ non gérées faisaient planter le CLI avec une trace Python complète (corrigé,
   explicite plutôt que de réessayer silencieusement.
 - **Le dashboard Streamlit est en lecture seule pour tout sauf le statut.** Le scoring et la
   génération de lettres restent volontairement CLI-only (voir ADR-007).
+- **Qualité du scoring avec Ollama sensiblement inférieure à Claude.** Vérifié en usage réel
+  (voir ADR-010) : `llama3.2:3b` a tendance à lister l'ensemble des compétences du CV comme
+  « correspondantes » plutôt que de les croiser rigoureusement avec les exigences de l'offre.
+  Attendu pour un modèle de cette taille — voir ADR-010 pour le compromis assumé.
 
 ## ADR-001 : Architecture hexagonale allégée
 
@@ -131,6 +136,32 @@ la valeur par défaut ou d'une variable d'environnement positionnée par erreur.
 théorie mais ne s'est pas matérialisé, la base de test par défaut restant identique à la base de
 développement dans ce projet frère), ici le garde-fou est actif et empêche activement la
 récidive plutôt que de simplement documenter le risque.
+
+## ADR-010 : Fournisseur IA configurable — Claude ou Ollama (modèle local gratuit)
+
+**Contexte** : le scoring et la génération de lettres passent par l'API Claude, payante (quelques
+centimes par appel). Pour un usage personnel quotidien sans frais récurrents, un modèle local via
+[Ollama](https://ollama.com) est une alternative gratuite et déjà envisageable grâce aux ports
+`ScoringPort`/`CoverLetterGenerationPort` définis dès l'ADR-001.
+
+**Décision** : ajout de `OllamaScoringClient`/`OllamaCoverLetterClient` (mêmes ports, appels HTTP
+vers `http://localhost:11434/api/chat`) et d'un réglage `LLM_PROVIDER=claude|ollama` dans
+`Settings`. `container.get_scoring_port()`/`get_cover_letter_port()` choisissent l'implémentation
+selon ce réglage — Claude reste le fournisseur par défaut. Modèle local recommandé pour ce
+projet : `llama3.2:3b`, choisi après mesure du matériel de développement (16 Go de RAM, pas de
+GPU dédié — Llama 3.3 70B ou même Mistral/Gemma en 7-9B y seraient nettement plus lents).
+
+**Conséquences** :
+- Pour le scoring, Ollama est appelé avec `format: "json"` (JSON forcé côté serveur) plutôt que
+  la sortie structurée native de Claude (`messages.parse`) — le JSON retourné est validé
+  manuellement avec le même schéma Pydantic ; une réponse invalide lève une `RuntimeError`
+  explicite (voir ADR-008 pour la gestion d'erreurs CLI, étendue à ce cas).
+- Testé en usage réel (voir « Limites connues ») : `llama3.2:3b` produit un JSON valide et un
+  score exploitable, mais avec une rigueur d'analyse sensiblement inférieure à Claude Sonnet 5 —
+  compromis assumé pour un usage gratuit, pas un bug à corriger.
+- Le CLI distingue les erreurs des deux fournisseurs (`anthropic.APIError` vs `httpx.HTTPError`
+  pour un Ollama non démarré/injoignable) et adapte le message de confirmation de `score-all`
+  (mention du coût uniquement quand `LLM_PROVIDER=claude`).
 
 ---
 

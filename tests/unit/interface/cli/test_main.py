@@ -15,6 +15,7 @@ from job_hunter.domain.entities.cover_letter import CoverLetter
 from job_hunter.domain.entities.job import Job
 from job_hunter.domain.entities.score import JobScore
 from job_hunter.domain.enums import ApplicationStatus, JobSource
+from job_hunter.infrastructure.config.settings import Settings
 from job_hunter.interface.cli import container, main
 from tests.unit.application.fakes import (
     FakeApplicationRepository,
@@ -43,6 +44,23 @@ class _RaisingScoringPort:
 class _RaisingCoverLetterPort:
     def generate(self, job: object, cv_text: str) -> object:
         raise _make_api_error()
+
+
+class _ConnectionRefusedScoringPort:
+    def score(self, job: object, cv_text: str) -> object:
+        request = httpx.Request("POST", "http://localhost:11434/api/chat")
+        raise httpx.ConnectError("Connection refused", request=request)
+
+
+class _ConnectionRefusedCoverLetterPort:
+    def generate(self, job: object, cv_text: str) -> object:
+        request = httpx.Request("POST", "http://localhost:11434/api/chat")
+        raise httpx.ConnectError("Connection refused", request=request)
+
+
+class _InvalidJsonScoringPort:
+    def score(self, job: object, cv_text: str) -> object:
+        raise RuntimeError("Le modèle local n'a pas retourné un JSON valide.")
 
 
 @pytest.fixture()
@@ -86,6 +104,14 @@ def cover_letter_port() -> FakeCoverLetterGenerationPort:
     )
 
 
+@pytest.fixture()
+def settings() -> Settings:
+    # `_env_file=None` : les tests CLI ne doivent jamais dépendre du vrai `.env` du développeur
+    # (ex : LLM_PROVIDER peut y valoir "ollama" pour l'usage réel, mais un test qui ne le
+    # monkeypatch pas explicitement doit quand même voir un comportement déterministe).
+    return Settings(_env_file=None)  # type: ignore[call-arg]
+
+
 @pytest.fixture(autouse=True)
 def _wire_container(
     monkeypatch: pytest.MonkeyPatch,
@@ -95,9 +121,11 @@ def _wire_container(
     scoring_port: FakeScoringPort,
     cover_letter_port: FakeCoverLetterGenerationPort,
     application_repository: FakeApplicationRepository,
+    settings: Settings,
 ) -> None:
     score_repository = FakeScoreRepository(job_repository)
     cover_letter_repository = FakeCoverLetterRepository(job_repository)
+    monkeypatch.setattr(container, "get_settings", lambda: settings)
     monkeypatch.setattr(container, "get_job_repository", lambda: job_repository)
     monkeypatch.setattr(container, "get_application_repository", lambda: application_repository)
     monkeypatch.setattr(container, "get_job_search", lambda: job_search)
@@ -311,6 +339,54 @@ class TestScoreCommand:
         assert "Erreur API Claude" in result.stdout
         assert "credit balance" in result.stdout
 
+    def test_exits_cleanly_when_ollama_is_unreachable(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _ConnectionRefusedScoringPort())
+
+        result = runner.invoke(main.app, ["score", str(saved.id)])
+
+        assert result.exit_code == 1
+        assert "modèle local (Ollama)" in result.stdout
+
+    def test_exits_cleanly_on_invalid_local_model_response(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _InvalidJsonScoringPort())
+
+        result = runner.invoke(main.app, ["score", str(saved.id)])
+
+        assert result.exit_code == 1
+        assert "JSON valide" in result.stdout
+
 
 class TestScoreAllCommand:
     def test_reports_no_jobs_to_score(self) -> None:
@@ -318,6 +394,36 @@ class TestScoreAllCommand:
 
         assert result.exit_code == 0
         assert "Aucune offre à analyser" in result.stdout
+
+    def test_mentions_free_local_model_when_provider_is_ollama(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        ollama_settings = Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            llm_provider="ollama",
+            ollama_model="llama3.2:3b",
+        )
+        monkeypatch.setattr(container, "get_settings", lambda: ollama_settings)
+
+        result = runner.invoke(main.app, ["score-all"], input="y\n")
+
+        assert result.exit_code == 0
+        assert "modèle local" in result.stdout
+        assert "gratuit" in result.stdout
 
     def test_scores_unscored_jobs_after_confirmation(
         self, job_repository: FakeJobRepository
@@ -390,6 +496,54 @@ class TestScoreAllCommand:
         assert result.exit_code == 1
         assert "échec" in result.stdout
 
+    def test_exits_cleanly_when_ollama_is_unreachable(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _ConnectionRefusedScoringPort())
+
+        result = runner.invoke(main.app, ["score-all"], input="y\n")
+
+        assert result.exit_code == 1
+        assert "échec de connexion" in result.stdout
+
+    def test_exits_cleanly_on_invalid_local_model_response(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(container, "get_scoring_port", lambda: _InvalidJsonScoringPort())
+
+        result = runner.invoke(main.app, ["score-all"], input="y\n")
+
+        assert result.exit_code == 1
+        assert "échec" in result.stdout
+
 
 class TestCoverLetterCommand:
     def test_generates_and_prints_letter(self, job_repository: FakeJobRepository) -> None:
@@ -441,6 +595,32 @@ class TestCoverLetterCommand:
 
         assert result.exit_code == 1
         assert "Erreur API Claude" in result.stdout
+
+    def test_exits_cleanly_when_ollama_is_unreachable(
+        self, monkeypatch: pytest.MonkeyPatch, job_repository: FakeJobRepository
+    ) -> None:
+        saved = job_repository.save(
+            Job(
+                id=None,
+                source=JobSource.MANUAL,
+                external_id=None,
+                title="Analyste de données",
+                company="Acme",
+                location=None,
+                url=None,
+                description="Texte complet.",
+                posted_date=None,
+                fetched_at=datetime(2026, 7, 28),
+            )
+        )
+        monkeypatch.setattr(
+            container, "get_cover_letter_port", lambda: _ConnectionRefusedCoverLetterPort()
+        )
+
+        result = runner.invoke(main.app, ["cover-letter", str(saved.id)])
+
+        assert result.exit_code == 1
+        assert "modèle local (Ollama)" in result.stdout
 
 
 class TestStatusCommand:
